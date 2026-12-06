@@ -4,3 +4,89 @@ function profile(){let e=edit>=0?S.events[edit]:null,side=e?(e.d<0?'Izquierda':e
 function pr(){let e=edit>=0?S.events[edit]:null;$('view').innerHTML=`<section><select id="kind"><option value="Inicio">PR inicial</option><option value="Cambio">Cambio de equipo</option><option value="Cierre">Cierre de PR</option></select><div id="fields"></div><div class="big" id="result"></div><button id="go" class="primary full">Guardar operación</button></section>`;$('kind').value=e?e.type:Number.isFinite(ai())?'Cambio':'Inicio';$('kind').disabled=!!e;function data(){let k=$('kind').value;return {type:k,...(k!=='Cambio'?{known:$('known').value.trim()?Number($('known').value.replace(',','.')):NaN}:{}),...(k!=='Inicio'?{vd:mira($('vd').value)}:{}),...(k!=='Cierre'?{va:mira($('va').value)}:{})}}function preview(){let r=data(),a=edit>=0?calc()[edit-1]?.ai:ai(),v=r.type==='Inicio'?r.known+r.va:r.type==='Cambio'?a-r.vd+r.va:a-r.vd-r.known,ok=Number.isFinite(v)&&(r.va===undefined||valid(r.va))&&(r.vd===undefined||valid(r.vd));$('result').textContent=(r.type==='Cierre'?'Error: ':'AI: ')+(ok?f(v):'—');$('go').disabled=!ok}function fields(){let k=$('kind').value;$('fields').innerHTML=(k!=='Cambio'?field('known','Cota conocida PR',e?e.known:'','decimal'):'')+(k!=='Inicio'?field('vd','Vista adelante',e?raw(e.vd):''):'')+(k!=='Cierre'?field('va','Vista atrás',e?raw(e.va):''):'');$('fields').querySelectorAll('input').forEach(i=>i.oninput=preview);preview()}$('kind').onchange=fields;$('go').onclick=()=>{let was=edit>=0;commit(data());tab=was?'Registro':'Perfil';render()};fields()}
 function download(name,data,type){let u=URL.createObjectURL(new Blob([data],{type})),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),60000)}function registry(){$('view').innerHTML=`<section><h2>Registro</h2>${calc().map((e,i)=>`<article>${e.type==='Perfil'?pk(e.pk)+' · '+f(e.d)+' · Mira '+f(e.l)+' · Cota '+f(e.cota):e.type+' · '+(e.known===undefined?'':'PR '+f(e.known))+' '+(e.va===undefined?'':'VA '+f(e.va))+' '+(e.vd===undefined?'':'VD '+f(e.vd))}<button data-edit="${i}">Editar</button></article>`).join('')}<button id="undo" class="full" ${undo?'':'disabled'}>Deshacer último cambio</button></section><section><h2>Exportación TXT</h2><select id="order"><option value="desc">Descendente</option><option value="asc">Ascendente</option></select><pre id="out"></pre><button class="primary full" id="export">Exportar TXT</button><button class="full" id="backup">Crear respaldo JSON</button><label>Restaurar respaldo</label><input type="file" id="restore" accept=".json"></section>`;$('order').value=S.desc?'desc':'asc';$('out').textContent=txt();$('order').onchange=()=>{S.desc=$('order').value==='desc';save();$('out').textContent=txt()};document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{edit=Number(b.dataset.edit);tab=S.events[edit].type==='Perfil'?'Perfil':'PR / Equipo';render()});$('undo').onclick=()=>{if(undo){S=JSON.parse(undo);undo=null;save();render()}};$('export').onclick=()=>download('nivelacion.txt',txt(),'text/plain');$('backup').onclick=()=>download('nivelacion-respaldo.json',JSON.stringify(S),'application/json');$('restore').onchange=async()=>{try{let x=JSON.parse(await $('restore').files[0].text());if(!Array.isArray(x.events)||!Number.isInteger(x.pk)||!Number.isInteger(x.step)||!['Eje','Izquierda','Derecha'].includes(x.side)||!x.events.every(e=>e.type==='Perfil'?Number.isInteger(e.pk)&&Number.isFinite(e.d)&&valid(e.l):e.type==='Inicio'?Number.isFinite(e.known)&&valid(e.va):e.type==='Cambio'?valid(e.va)&&valid(e.vd):e.type==='Cierre'&&Number.isFinite(e.known)&&valid(e.vd)))throw Error();if(confirm('¿Reemplazar registro actual?')){undo=JSON.stringify(S);S=x;save();render()}}catch(e){alert('Respaldo inválido')}}}render();if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{$('status').textContent='Modo offline no disponible todavía'});
 </script></html>
+<script>
+const registroOriginal = registry;
+
+registry = function () {
+  registroOriginal();
+
+  function borrar(filtro, mensaje) {
+    const restantes = S.events.filter(
+      (e, i) => !filtro(e, i)
+    );
+
+    let altura = false;
+    for (const e of restantes) {
+      if (e.type === 'Inicio') altura = true;
+      else if (!altura) {
+        alert('No se puede borrar este PR porque tiene registros dependientes.');
+        return;
+      }
+    }
+
+    if (!confirm(mensaje)) return;
+
+    const anterior = JSON.stringify(S);
+    S.events = restantes;
+
+    if (!save()) {
+      S = JSON.parse(anterior);
+      return;
+    }
+
+    undo = anterior;
+    edit = -1;
+    render();
+  }
+
+  function boton(texto, accion) {
+    const b = document.createElement('button');
+    b.textContent = texto;
+    b.style.color = '#a12626';
+    b.style.margin = '5px';
+    b.onclick = accion;
+    return b;
+  }
+
+  document.querySelectorAll('[data-edit]').forEach(b => {
+    const i = Number(b.dataset.edit);
+    b.after(boton('Borrar', () => {
+      borrar((e, j) => j === i,
+        '¿Borrar este registro? Se recalcularán las cotas.');
+    }));
+  });
+
+  const selector = document.createElement('select');
+  const progresivas = [...new Set(
+    S.events.filter(e => e.type === 'Perfil')
+    .map(e => e.pk)
+  )].sort((a,b) => a-b);
+
+  progresivas.forEach(p => {
+    selector.add(new Option(pk(p), p));
+  });
+
+  const grupo = document.createElement('div');
+  grupo.append(selector);
+
+  const bp = boton('Borrar progresiva', () => {
+    const p = Number(selector.value);
+    borrar(e => e.type === 'Perfil' && e.pk === p,
+      '¿Borrar todos los puntos de ' + pk(p) + '?');
+  });
+
+  bp.disabled = !progresivas.length;
+  selector.disabled = !progresivas.length;
+
+  const bt = boton('Borrar todo', () => {
+    borrar(() => true,
+      '¿Borrar TODOS los registros y PR?');
+  });
+
+  bt.disabled = !S.events.length;
+  grupo.append(bp, bt);
+  $('undo').before(grupo);
+};
+
+render();
+</script>
